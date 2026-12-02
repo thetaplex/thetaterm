@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import urllib.error
 import urllib.request
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from thetaterm.skills import format_skills
@@ -43,8 +44,32 @@ STOPWORDS = set(_STOPWORDS.split())
 PREFIXES = {"sudo", "env", "time", "nohup", "command", "!"}
 MAX_REFERENCE_CHARS = 3500
 RETRIES = 2
-# earlier turns sent with a follow-up; a small model loses the task in more
-HISTORY_TURNS = 3
+# earlier turns sent with a follow-up (task + command); only the last turn includes output
+HISTORY_TURNS = 10
+# captured stdout+stderr kept per turn so one noisy command can't drown the man page
+MAX_OUTPUT_CHARS = 1500
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+class Turn(NamedTuple):
+    """One interactive turn: the user's task, generated command, and optional result."""
+
+    task: str
+    command: str
+    exit_code: int | None = None
+    output: str = ""
+
+
+def truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    """Strip ANSI codes and cap output length, keeping head and tail."""
+    cleaned = ANSI_ESCAPE.sub("", text).replace("\r\n", "\n").strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    head = limit // 3
+    tail = limit - head
+    return f"{cleaned[:head].rstrip()}\n... (truncated) ...\n{cleaned[-tail:].lstrip()}"
+
+
 # devices that hold no files; anything else under /dev (disks) counts as outside
 SAFE_DEVICE = re.compile(r"/dev/(null|zero|u?random|tty|std(in|out|err)|fd/\d+)")
 # variables that can't name a directory
@@ -451,19 +476,28 @@ class Agent:
                 names.append(name)
         return names[:2]
 
-    def generate(self, query: str, history: list[tuple[str, str]] | None = None) -> str:
+    def generate(self, query: str, history: list[Turn] | None = None) -> str:
         """Best command for the query; raises RuntimeError if none passes checks.
 
-        history: earlier (task, command) pairs of this session, oldest first, so
-        a follow-up ("now only the .py ones") can build on the last command.
+        history: earlier turns of this session, oldest first, so a follow-up
+        ("now only the .py ones", "fix that error") can build on the last turn.
         """
-        history = (history or [])[-HISTORY_TURNS:]
-        earlier = "".join(
-            f"Task: {task}\nCommand: {command}\n" for task, command in history
-        )
+        recent = [Turn(*t) for t in (history or [])[-HISTORY_TURNS:]]
+        blocks = []
+        for i, turn in enumerate(recent):
+            block = f"Task: {turn.task}\nCommand: {turn.command}\n"
+            # only attach output to the most recent turn so old stdout doesn't crowd the man page
+            if i == len(recent) - 1 and turn.exit_code is not None:
+                out = truncate_output(turn.output)
+                if out:
+                    block += f'<output exit="{turn.exit_code}">\n{out}\n</output>\n'
+                else:
+                    block += f'<output exit="{turn.exit_code}" />\n'
+            blocks.append(block)
+        earlier = "".join(blocks)
         # tool choice, man page excerpts and skills need the earlier task's words
         # too: "only the .py ones" names no program
-        lookup = f"{history[-1][0]}\n{query}" if history else query
+        lookup = f"{recent[-1].task}\n{query}" if recent else query
         prompt = (
             "You are a CLI assistant generating shell commands that will be run directly on the user's machine. "
             "Use the reference below for this system's version of the tool, which may differ from GNU/Linux behavior, "
@@ -495,15 +529,16 @@ class Agent:
         )
         if earlier:
             prompt += (
-                "\n<history>\nEarlier tasks in this session and the commands written for them, oldest first. "
-                "If the task below refers to them, build on the last one.\n"
+                "\n<history>\nEarlier tasks in this session, the commands written for them, and their output, oldest first. "
+                "If the task below refers to them or their output, build on the last one.\n"
                 f"{earlier}</history>\n"
             )
         prompt += f"\n<task>\n{query}\n</task>\n"
 
         attempt = prompt
         for _ in range(RETRIES + 1):
-            command = clean(self.ask(attempt))
+            # small models can loop in their steps until the context fills (evals)
+            command = clean(self.ask(attempt, max_tokens=1024))
             error = problem(command)
             if error is None:
                 return command

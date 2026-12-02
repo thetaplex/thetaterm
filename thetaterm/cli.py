@@ -12,7 +12,14 @@ import typer
 from dotenv import load_dotenv
 from rich.console import Console
 
-from thetaterm.agent import SHELL, Agent, outside
+from thetaterm.agent import (
+    MAX_OUTPUT_CHARS,
+    SHELL,
+    Agent,
+    Turn,
+    outside,
+    truncate_output,
+)
 
 # Per-user config only: a .env in the working directory could be a cloned repo's,
 # and would get to pick the endpoint our API key is sent to.
@@ -45,6 +52,39 @@ def run(command: str) -> int:
         return 130
 
 
+def run_and_capture(command: str) -> tuple[int, str]:
+    """Run command in the user's shell, streaming output while capturing a bounded slice."""
+    proc = subprocess.Popen(  # noqa: S602 running the approved command is the point
+        command,
+        shell=True,
+        executable=SHELL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    head, tail, truncated = "", "", False
+    try:
+        if proc.stdout:
+            while chunk := proc.stdout.read(4096):
+                sys.stdout.write(chunk)
+                sys.stdout.flush()
+                if not truncated and len(head) + len(chunk) <= MAX_OUTPUT_CHARS * 2:
+                    head += chunk
+                else:
+                    if not truncated:
+                        head = (head + chunk)[:MAX_OUTPUT_CHARS]
+                        truncated = True
+                    tail = (tail + chunk)[-MAX_OUTPUT_CHARS:]
+        rc = proc.wait()
+    except KeyboardInterrupt:  # Ctrl-C stops the command, not the session
+        proc.terminate()
+        proc.wait()
+        rc = 130
+    captured = f"{head}\n{tail}" if truncated else head
+    return rc, truncate_output(captured)
+
+
 def log_failure(
     agent: Agent,
     query: str,
@@ -75,11 +115,12 @@ def process_query(
     query: str,
     yes: bool,
     log_failures: bool = False,
-    history: list[tuple[str, str]] | None = None,
+    history: list[Turn] | None = None,
 ) -> int:
     """Generate a command for the query, confirm it, run it. Returns its exit code.
 
-    history: this session's earlier (query, command) pairs; the new pair is appended.
+    history: this session's earlier turns; the new turn (with exit code and
+    captured output if run) is appended.
     """
     # `!cmd` is the user's own command, as in a shell: run as typed, no model, no question
     if query.startswith("!"):
@@ -96,10 +137,6 @@ def process_query(
     except KeyboardInterrupt:  # back to the > prompt, no traceback
         return 130
 
-    # declined ones too: "no, use rsync" follows up on them
-    if history is not None:
-        history.append((query, command))
-
     # markup=False: `grep [abc] f` must show its brackets, and `[conceal]` mustn't
     # hide words, or the command you approve isn't the one that runs
     console.print(f"$ {command}", style="cyan", markup=False)
@@ -110,10 +147,17 @@ def process_query(
             f"leaves the current directory: {reason}", style="red", markup=False
         )
     if (reason or not yes) and not typer.confirm("Run it?", default=not reason):
+        # declined ones too: "no, use rsync" follows up on them
+        if history is not None:
+            history.append(Turn(query, command))
         if log_failures:
             log_failure(agent, query, command, "declined")
         return 0
-    rc = run(command)
+    if history is not None:
+        rc, output = run_and_capture(command)
+        history.append(Turn(query, command, rc, output))
+    else:
+        rc = run(command)
     if log_failures and rc not in (0, 130):
         log_failure(agent, query, command, f"exit:{rc}")
     return rc
@@ -182,7 +226,7 @@ def tterm(
     console.print(
         "[dim]Describe what you want, !command to run one, ?bad [note] to log last command. Ctrl-D to exit.[/dim]"
     )
-    history: list[tuple[str, str]] = []
+    history: list[Turn] = []
     while True:
         try:
             line = input("\n> ").strip()
@@ -194,8 +238,8 @@ def tterm(
                 console.print("nothing to log yet", style="yellow")
             else:
                 note = line[4:].strip()
-                last_query, last_command = history[-1]
-                log_failure(agent, last_query, last_command, "user_marked", note=note)
+                last = history[-1]
+                log_failure(agent, last.task, last.command, "user_marked", note=note)
                 console.print(f"logged failure to {FAILURES_LOG}", style="dim")
         elif line:
             process_query(agent, line, yes, log_failures=log_failures, history=history)
