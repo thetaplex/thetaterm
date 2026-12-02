@@ -16,10 +16,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- Interactive mode now keeps the conversation, including each run command's exit
-  code and truncated output (up to 1,500 characters, ANSI stripped). Follow-ups
-  such as "now only the .py ones", "kill that PID", or "fix that error" see the
-  last 3 turns of the session.
+- Interactive mode now keeps the conversation: the last 10 turns (task and
+  command) plus the last turn's exit code and truncated output (up to 1,500
+  characters, ANSI stripped), so follow-ups such as "now only the .py ones",
+  "kill that PID", or "fix that error" see what happened.
 - Cap non-thinking command generation replies at `max_tokens=1024` so small
   models stop looping in their reasoning steps until context fills.
 

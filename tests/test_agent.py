@@ -342,7 +342,10 @@ def test_history_includes_exit_code_and_output_and_caps_reply_tokens():
     ]
     assert agent.generate("fix that error", history) == "ls -la"
     assert seen_max_tokens == [1024]
-    assert '<output exit="0">\nnode 1234 user\n</output>' in prompts[0]
+    # earlier turn keeps task + command, omits stale output
+    assert "Command: lsof -i :8080" in prompts[0]
+    assert "node 1234 user" not in prompts[0]
+    # last turn includes exit code and output
     assert '<output exit="2">\ngrep: invalid option\n</output>' in prompts[0]
 
 

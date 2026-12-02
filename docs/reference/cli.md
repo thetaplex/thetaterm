@@ -41,9 +41,9 @@ the `>` prompt exits. Errors are printed and the session carries on.
 
 Requests can follow up on earlier ones: after "list files by size", "now only
 the .py ones" works, and after a command prints output or fails, "fix that
-error" sees what happened. Each request goes to the model with the last 3 turns
-of the session — the task, the command (run or declined), and for run commands,
-its exit code and up to 1,500 characters of output. `!` lines are not included.
+error" sees what happened. Each request goes to the model with the last 10 turns
+of the session (task and command, run or declined), plus the last turn's exit
+code and up to 1,500 characters of output if it ran. `!` lines are not included.
 The session history starts empty each time you start thetaterm.
 
 ## Confirmation prompt

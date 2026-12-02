@@ -44,8 +44,8 @@ STOPWORDS = set(_STOPWORDS.split())
 PREFIXES = {"sudo", "env", "time", "nohup", "command", "!"}
 MAX_REFERENCE_CHARS = 3500
 RETRIES = 2
-# earlier turns sent with a follow-up; a small model loses the task in more
-HISTORY_TURNS = 3
+# earlier turns sent with a follow-up (task + command); only the last turn includes output
+HISTORY_TURNS = 10
 # captured stdout+stderr kept per turn so one noisy command can't drown the man page
 MAX_OUTPUT_CHARS = 1500
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -484,9 +484,10 @@ class Agent:
         """
         recent = [Turn(*t) for t in (history or [])[-HISTORY_TURNS:]]
         blocks = []
-        for turn in recent:
+        for i, turn in enumerate(recent):
             block = f"Task: {turn.task}\nCommand: {turn.command}\n"
-            if turn.exit_code is not None:
+            # only attach output to the most recent turn so old stdout doesn't crowd the man page
+            if i == len(recent) - 1 and turn.exit_code is not None:
                 out = truncate_output(turn.output)
                 if out:
                     block += f'<output exit="{turn.exit_code}">\n{out}\n</output>\n'
