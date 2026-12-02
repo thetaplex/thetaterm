@@ -11,6 +11,7 @@ from thetaterm import agent
 from thetaterm.agent import (
     MAX_REFERENCE_CHARS,
     Agent,
+    Turn,
     clean,
     entries,
     excerpt,
@@ -18,6 +19,7 @@ from thetaterm.agent import (
     outside,
     problem,
     scan_options,
+    truncate_output,
     user_shell,
 )
 
@@ -321,3 +323,33 @@ def test_no_history_block_on_a_first_request():
     agent.ask = lambda prompt, max_tokens=None: prompts.append(prompt) or "ls"
     agent.generate("list files")
     assert "<history>" not in prompts[0]
+
+
+def test_history_includes_exit_code_and_output_and_caps_reply_tokens():
+    agent = Agent("m", "http://localhost")
+    seen_max_tokens, prompts = [], []
+    agent.choose = lambda task: []
+
+    def fake_ask(prompt, max_tokens=None):
+        prompts.append(prompt)
+        seen_max_tokens.append(max_tokens)
+        return "ls -la"
+
+    agent.ask = fake_ask
+    history = [
+        Turn("check port", "lsof -i :8080", exit_code=0, output="node 1234 user"),
+        Turn("bad cmd", "grep -Z foo", exit_code=2, output="grep: invalid option"),
+    ]
+    assert agent.generate("fix that error", history) == "ls -la"
+    assert seen_max_tokens == [1024]
+    assert '<output exit="0">\nnode 1234 user\n</output>' in prompts[0]
+    assert '<output exit="2">\ngrep: invalid option\n</output>' in prompts[0]
+
+
+def test_truncate_output_strips_ansi_and_caps_length():
+    raw = "\x1b[31merror\x1b[0m: " + "a" * 2000 + "TAIL"
+    out = truncate_output(raw, limit=120)
+    assert "\x1b" not in out
+    assert out.startswith("error: ")
+    assert "... (truncated) ..." in out
+    assert out.endswith("TAIL")

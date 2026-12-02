@@ -40,9 +40,11 @@ shell each time, so `!cd` and `!export` don't carry over to later lines. A bare
 the `>` prompt exits. Errors are printed and the session carries on.
 
 Requests can follow up on earlier ones: after "list files by size", "now only
-the .py ones" works. Each request goes to the model with the last 3 requests of
-the session and the commands written for them, run or declined. `!` lines are
-not included. The session history starts empty each time you start thetaterm.
+the .py ones" works, and after a command prints output or fails, "fix that
+error" sees what happened. Each request goes to the model with the last 3 turns
+of the session — the task, the command (run or declined), and for run commands,
+its exit code and up to 1,500 characters of output. `!` lines are not included.
+The session history starts empty each time you start thetaterm.
 
 ## Confirmation prompt
 

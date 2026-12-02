@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import typer
 
 from thetaterm import cli
-from thetaterm.cli import process_query, unencrypted
+from thetaterm.agent import Turn
+from thetaterm.cli import process_query, run_and_capture, unencrypted
 
 
 def run(monkeypatch, command, yes, answer, log_failures=False):
@@ -142,10 +143,40 @@ def test_interactive_requests_carry_the_session_history(monkeypatch):
         return f"cmd{len(seen)}"
 
     agent = SimpleNamespace(generate=generate, model="m", env="e")
-    history: list[tuple[str, str]] = []
+    history: list[Turn] = []
     process_query(agent, "first", yes=False, history=history)
     process_query(agent, "!echo hi", yes=False, history=history)  # not the model's
     process_query(agent, "now that", yes=False, history=history)
     # declined commands count: the follow-up may be "no, do it another way"
-    assert seen == [[], [("first", "cmd1")]]
-    assert history == [("first", "cmd1"), ("now that", "cmd2")]
+    assert seen == [[], [Turn("first", "cmd1")]]
+    assert history == [Turn("first", "cmd1"), Turn("now that", "cmd2")]
+
+
+def test_interactive_run_captures_output_and_exit_code(monkeypatch, capsys):
+    seen = []
+
+    def generate(query, history=None):
+        seen.append(list(history or []))
+        return "echo hello && echo oops >&2" if len(seen) == 1 else "echo done"
+
+    agent = SimpleNamespace(generate=generate, model="m", env="e")
+    history: list[Turn] = []
+    rc = process_query(agent, "say hi", yes=True, history=history)
+    assert rc == 0
+    assert history == [
+        Turn("say hi", "echo hello && echo oops >&2", exit_code=0, output="hello\noops")
+    ]
+    assert "hello\noops" in capsys.readouterr().out
+
+    # next turn sees the previous command's exit code and output
+    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
+    process_query(agent, "follow up", yes=False, history=history)
+    assert seen[1] == [
+        Turn("say hi", "echo hello && echo oops >&2", exit_code=0, output="hello\noops")
+    ]
+
+
+def test_run_and_capture_returns_nonzero_exit_code():
+    rc, output = run_and_capture("echo failing >&2; exit 3")
+    assert rc == 3
+    assert output == "failing"

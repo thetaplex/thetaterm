@@ -16,10 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- Interactive mode now keeps the conversation. Before, each request went to
-  the model alone, so a follow-up such as "now only the .py ones" had no
-  earlier task to build on. The last 3 requests and their commands are now
-  sent with each request.
+- Interactive mode now keeps the conversation, including each run command's exit
+  code and truncated output (up to 1,500 characters, ANSI stripped). Follow-ups
+  such as "now only the .py ones", "kill that PID", or "fix that error" see the
+  last 3 turns of the session.
+- Cap non-thinking command generation replies at `max_tokens=1024` so small
+  models stop looping in their reasoning steps until context fills.
 
 ## [0.6.0] - 2026-11-21
 
