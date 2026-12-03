@@ -15,7 +15,7 @@ repos:
         args: ['--baseline', '.secrets.baseline']
         additional_dependencies: ['gibberish-detector']
 -   repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.32.0
+    rev: v1.33.1
     hooks:
     # Security issues in GitHub Actions workflows
     -   id: zizmor
